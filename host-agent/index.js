@@ -81,6 +81,8 @@ app.post("/v1/servers", async (req, res) => {
     const env = edition === "java"
       ? ["EULA=TRUE", "TYPE=PAPER", `VERSION=${version}`, `MEMORY=${Math.max(384, memoryMb - 256)}M`, `MAX_PLAYERS=${maxPlayers}`, "ONLINE_MODE=TRUE"]
       : ["EULA=TRUE", `VERSION=${version}`, `SERVER_NAME=${name || "TitanCraftHost"}`, `MAX_PLAYERS=${maxPlayers}`];
+    const rconPassword = crypto.randomBytes(24).toString("hex");
+    if (edition === "java") env.push("ENABLE_RCON=TRUE", `RCON_PASSWORD=${rconPassword}`);
     const image = edition === "java" ? "itzg/minecraft-server:java21" : "itzg/minecraft-bedrock-server:latest";
     const container = await docker.createContainer({
       Image: image, name: `tch-${id}`, Env: env, WorkingDir: "/data",
@@ -121,4 +123,68 @@ app.get("/v1/servers/:id/console", async (req, res) => {
     res.json({ logs });
   } catch (e) { res.status(404).json({ error: e.message }); }
 });
+
+app.post("/v1/servers/:id/command", async (req, res) => {
+  const { id } = req.params;
+  const command = String(req.body?.command || "").trim();
+  if (!validId(id)) return res.status(400).json({ error: "Invalid server ID." });
+  if (!command || command.length > 160 || /[\\r\\n\\0]/.test(command)) return res.status(400).json({ error: "Command must be 1–160 characters on one line." });
+  try {
+    const c = await getManaged(id);
+    const info = await c.inspect();
+    if (info.Config.Labels?.[tags.edition] !== "java") return res.status(400).json({ error: "Interactive commands are currently supported for Java servers only." });
+    const exec = await c.exec({ Cmd: ["rcon-cli", command], AttachStdout: true, AttachStderr: true, Tty: false });
+    const stream = await exec.start({ hijack: true, stdin: false });
+    let output = "";
+    await new Promise((resolve, reject) => {
+      const timer = setTimeout(() => { stream.destroy(); reject(new Error("Command timed out.")); }, 8000);
+      stream.on("data", chunk => { output += chunk.toString("utf8"); if (output.length > 12000) stream.destroy(); });
+      stream.on("end", () => { clearTimeout(timer); resolve(); });
+      stream.on("error", e => { clearTimeout(timer); reject(e); });
+    });
+    res.json({ ok: true, output: output.slice(0, 12000) });
+  } catch (e) { res.status(502).json({ error: e.message || "Command failed." }); }
+});
+app.get("/v1/servers/:id/plugins", async (req, res) => {
+  if (!validId(req.params.id)) return res.status(400).json({ error: "Invalid server ID." });
+  try {
+    const c = await getManaged(req.params.id);
+    const info = await c.inspect();
+    if (info.Config.Labels?.[tags.edition] !== "java") return res.status(400).json({ error: "Plugins are available for Java servers only." });
+    const directory = path.join(DATA_DIR, req.params.id, "plugins");
+    fs.mkdirSync(directory, { recursive: true });
+    res.json({ plugins: fs.readdirSync(directory).filter(name => /^[A-Za-z0-9_.-]+\\.jar$/i.test(name)).sort() });
+  } catch (e) { res.status(404).json({ error: e.message }); }
+});
+app.post("/v1/servers/:id/plugins", async (req, res) => {
+  if (!validId(req.params.id)) return res.status(400).json({ error: "Invalid server ID." });
+  const name = String(req.body?.name || "");
+  const encoded = String(req.body?.base64 || "");
+  if (!/^[A-Za-z0-9][A-Za-z0-9_.-]{0,90}\\.jar$/i.test(name) || name.includes("..")) return res.status(400).json({ error: "Use a simple .jar filename." });
+  if (!encoded || encoded.length > 12 * 1024 * 1024 || !/^[A-Za-z0-9+/]+={0,2}$/.test(encoded)) return res.status(400).json({ error: "Plugin file is empty, invalid or larger than 9 MB." });
+  try {
+    const c = await getManaged(req.params.id);
+    const info = await c.inspect();
+    if (info.Config.Labels?.[tags.edition] !== "java") return res.status(400).json({ error: "Plugins are available for Java servers only." });
+    const directory = path.join(DATA_DIR, req.params.id, "plugins");
+    fs.mkdirSync(directory, { recursive: true });
+    const bytes = Buffer.from(encoded, "base64");
+    if (!bytes.length || bytes.length > 9 * 1024 * 1024) return res.status(400).json({ error: "Plugin file exceeds 9 MB." });
+    fs.writeFileSync(path.join(directory, name), bytes, { flag: "wx" });
+    res.status(201).json({ ok: true, name, note: "Restart the server to load the plugin. Only upload trusted plugin files." });
+  } catch (e) { res.status(400).json({ error: e.code === "EEXIST" ? "A plugin with that filename already exists." : e.message }); }
+});
+app.delete("/v1/servers/:id/plugins/:name", async (req, res) => {
+  if (!validId(req.params.id) || !/^[A-Za-z0-9][A-Za-z0-9_.-]{0,90}\\.jar$/i.test(req.params.name) || req.params.name.includes("..")) return res.status(400).json({ error: "Invalid plugin filename." });
+  try {
+    const c = await getManaged(req.params.id);
+    const info = await c.inspect();
+    if (info.Config.Labels?.[tags.edition] !== "java") return res.status(400).json({ error: "Plugins are available for Java servers only." });
+    const file = path.join(DATA_DIR, req.params.id, "plugins", req.params.name);
+    if (!fs.existsSync(file)) return res.status(404).json({ error: "Plugin not found." });
+    fs.unlinkSync(file);
+    res.json({ ok: true, removed: req.params.name });
+  } catch (e) { res.status(404).json({ error: e.message }); }
+});
+
 app.listen(PORT, "0.0.0.0", () => console.log(`TitanCraft Engine Node listening on ${PORT}`));

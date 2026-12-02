@@ -121,5 +121,27 @@ app.get("/api/servers/:id/console", requireSession, async (req, res) => {
   } catch (e) { res.status(502).json({ error: e.message }); }
 });
 
+
+app.post("/api/servers/:id/command", requireSession, async (req, res) => {
+  if (!/^[a-z0-9][a-z0-9-]{2,23}$/.test(req.params.id)) return res.status(400).json({ error: "Invalid server ID." });
+  try { res.json(await agent(`/v1/servers/${encodeURIComponent(req.params.id)}/command`, { method: "POST", body: JSON.stringify({ command: req.body?.command }) })); }
+  catch (e) { res.status(502).json({ error: e.message }); }
+});
+app.get("/api/servers/:id/plugins", requireSession, async (req, res) => {
+  if (!/^[a-z0-9][a-z0-9-]{2,23}$/.test(req.params.id)) return res.status(400).json({ error: "Invalid server ID." });
+  try { res.json(await agent(`/v1/servers/${encodeURIComponent(req.params.id)}/plugins`)); }
+  catch (e) { res.status(502).json({ error: e.message }); }
+});
+app.post("/api/servers/:id/plugins", requireSession, async (req, res) => {
+  if (!/^[a-z0-9][a-z0-9-]{2,23}$/.test(req.params.id)) return res.status(400).json({ error: "Invalid server ID." });
+  try { res.status(201).json(await agent(`/v1/servers/${encodeURIComponent(req.params.id)}/plugins`, { method: "POST", body: JSON.stringify({ name: req.body?.name, base64: req.body?.base64 }) })); }
+  catch (e) { res.status(502).json({ error: e.message }); }
+});
+app.delete("/api/servers/:id/plugins/:name", requireSession, async (req, res) => {
+  if (!/^[a-z0-9][a-z0-9-]{2,23}$/.test(req.params.id)) return res.status(400).json({ error: "Invalid server ID." });
+  try { res.json(await agent(`/v1/servers/${encodeURIComponent(req.params.id)}/plugins/${encodeURIComponent(req.params.name)}`, { method: "DELETE" })); }
+  catch (e) { res.status(502).json({ error: e.message }); }
+});
+
 app.use(express.static(path.join(root, "public"), { index: "index.html" }));
 app.listen(PORT, "0.0.0.0", () => console.log(`TitanCraftHost control API listening on ${PORT}`));
