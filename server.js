@@ -15,7 +15,16 @@ const PUBLIC_ADDRESS = process.env.PUBLIC_ADDRESS || "SET_HOST_PUBLIC_ADDRESS";
 const MAX_MEMORY_MB = Number(process.env.MAX_MEMORY_MB || 8192);
 const MAX_DISK_GB = Number(process.env.MAX_DISK_GB || 50);
 const sessions = new Map();
+const loginFailures = new Map();
 const SESSION_MS = 12 * 60 * 60 * 1000;
+const LOGIN_WINDOW_MS = 15 * 60 * 1000;
+const LOGIN_MAX_FAILURES = 10;
+
+setInterval(() => {
+  const now = Date.now();
+  for (const [token, expires] of sessions) if (expires <= now) sessions.delete(token);
+  for (const [ip, entry] of loginFailures) if (entry.resetAt <= now) loginFailures.delete(ip);
+}, 60 * 1000).unref();
 
 if (DASHBOARD_PASSWORD.length < 12) {
   console.error("Set DASHBOARD_PASSWORD to a unique password of at least 12 characters.");
@@ -28,7 +37,10 @@ if (!HOST_AGENT_URL || !HOST_AGENT_TOKEN || HOST_AGENT_TOKEN.length < 32) {
 
 app.disable("x-powered-by");
 app.use(helmet({ contentSecurityPolicy: false }));
-app.use((req, res, next) => {\n  if (req.method === "POST" && /^\\/api\\/servers\\/[a-z0-9-]+\\/plugins$/.test(req.path)) return next();\n  express.json({ limit: "20kb" })(req, res, next);\n});
+app.use((req, res, next) => {
+  const isPluginUpload = req.method === "POST" && /^\/api\/servers\/[a-z0-9-]+\/plugins$/.test(req.path);
+  express.json({ limit: isPluginUpload ? "13mb" : "20kb" })(req, res, next);
+});
 
 function equalSecret(a, b) {
   const x = Buffer.from(String(a || ""));
@@ -75,7 +87,21 @@ app.get("/api/status", async (_req, res) => {
   }
 });
 app.post("/api/login", (req, res) => {
-  if (!equalSecret(req.body?.password, DASHBOARD_PASSWORD)) return res.status(401).json({ error: "Incorrect dashboard password." });
+  const ip = req.ip || req.socket.remoteAddress || "unknown";
+  const now = Date.now();
+  let attempts = loginFailures.get(ip);
+  if (!attempts || attempts.resetAt <= now) attempts = { count: 0, resetAt: now + LOGIN_WINDOW_MS };
+  if (attempts.count >= LOGIN_MAX_FAILURES) {
+    res.set("Retry-After", String(Math.max(1, Math.ceil((attempts.resetAt - now) / 1000))));
+    return res.status(429).json({ error: "Too many sign-in attempts. Try again later." });
+  }
+  if (!equalSecret(req.body?.password, DASHBOARD_PASSWORD)) {
+    attempts.count += 1;
+    loginFailures.set(ip, attempts);
+    if (loginFailures.size > 10000) loginFailures.delete(loginFailures.keys().next().value);
+    return res.status(401).json({ error: "Incorrect dashboard password." });
+  }
+  loginFailures.delete(ip);
   const token = crypto.randomBytes(32).toString("hex");
   sessions.set(token, Date.now() + SESSION_MS);
   res.json({ token, expiresIn: SESSION_MS });
@@ -96,7 +122,7 @@ app.post("/api/servers", requireSession, async (req, res) => {
   const memoryMb = Number(req.body?.memoryMb);
   const diskGb = Number(req.body?.diskGb);
   const maxPlayers = Number(req.body?.maxPlayers);
-  if (!/^[\p{L}\p{N} _-]{3,32}$/u.test(name)) return res.status(400).json({ error: "Server name must be 3–32 letters, numbers, spaces, _ or -." });
+  if (!/^[\p{L}\p{N} _-]{3,32}$/u.test(name)) return res.status(400).json({ error: "Server name must be 3â32 letters, numbers, spaces, _ or -." });
   if (!edition) return res.status(400).json({ error: "Choose Java or Bedrock." });
   if (!/^[0-9A-Za-z._+-]{1,24}$/.test(version)) return res.status(400).json({ error: "Invalid Minecraft version format." });
   if (!Number.isInteger(memoryMb) || memoryMb < 512 || memoryMb > MAX_MEMORY_MB) return res.status(400).json({ error: `RAM must be between 512 and ${MAX_MEMORY_MB} MB.` });
@@ -132,7 +158,7 @@ app.get("/api/servers/:id/plugins", requireSession, async (req, res) => {
   try { res.json(await agent(`/v1/servers/${encodeURIComponent(req.params.id)}/plugins`)); }
   catch (e) { res.status(502).json({ error: e.message }); }
 });
-app.post("/api/servers/:id/plugins", requireSession, express.json({ limit: "13mb" }), async (req, res) => {
+app.post("/api/servers/:id/plugins", requireSession, async (req, res) => {
   if (!/^[a-z0-9][a-z0-9-]{2,23}$/.test(req.params.id)) return res.status(400).json({ error: "Invalid server ID." });
   try { res.status(201).json(await agent(`/v1/servers/${encodeURIComponent(req.params.id)}/plugins`, { method: "POST", body: JSON.stringify({ name: req.body?.name, base64: req.body?.base64 }) })); }
   catch (e) { res.status(502).json({ error: e.message }); }

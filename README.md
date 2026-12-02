@@ -4,18 +4,19 @@ Our own Minecraft hosting control-plane and node-agent project. This repository 
 
 ## Architecture
 
-- **TitanCraft Panel/API** — dashboard backend, login and server-management API (`server.js`).
-- **TitanCraft Engine Node** — our node agent that provisions and controls Minecraft containers (`host-agent/`).
-- **Node runtime** — Docker Engine on a Linux machine. Docker is a low-level container runtime, not a hosting provider or control panel.
-- **Public preview** — GitHub Pages is a static UI preview only. It cannot run Node.js or Minecraft processes.
+- **TitanCraft Panel/API** â dashboard backend, login and server-management API (`server.js`).
+- **TitanCraft Engine Node** â our node agent that provisions and controls Minecraft containers (`host-agent/`).
+- **Node runtime** â Docker Engine on a Linux machine. Docker is a low-level container runtime, not a hosting provider or control panel.
+- **Public preview** â GitHub Pages is a static UI preview only. It cannot run Node.js or Minecraft processes.
 
 ## Current prototype features
 
-- Custom dashboard login with in-memory 12-hour sessions.
+- Single shared dashboard password with in-memory 12-hour sessions, expired-session cleanup and per-IP login throttling.
 - Server create/list/start/stop/restart requests routed through our own node agent.
 - Java (Paper) and Bedrock container templates.
 - Node-side RAM, CPU and process limits; per-node server count and port allocation.
 - Agent bearer-token authentication; secrets stay on the backend.
+- Java RCON command submission and a Java plugin JAR list/upload/delete manager (restart to load newly uploaded plugins).
 
 ## Requirements to run real servers
 
@@ -54,12 +55,14 @@ Panel endpoints:
 - Authenticated `GET /api/servers`
 - Authenticated `POST /api/servers` with `{"name":"Survival","edition":"java","version":"1.21.4","memoryMb":2048,"diskGb":5,"maxPlayers":20}`
 - Authenticated `POST /api/servers/:id/start|stop|restart`
-- Authenticated `GET /api/servers/:id/console`
+- Authenticated `GET /api/servers/:id/console` (recent log output)
+- Authenticated `POST /api/servers/:id/command` with `{command: "list"}` (Java/RCON only)
+- Authenticated `GET|POST /api/servers/:id/plugins` and `DELETE /api/servers/:id/plugins/:name` (Java only; upload limit 9 MB)
 
 Node endpoints are internal and require `Authorization: Bearer <HOST_AGENT_TOKEN>`.
 
 ## Important limitations
 
-This is an experimental single-node prototype, not a public multi-tenant production host. It does not yet provide user registration, durable sessions, rate limiting, billing, backups, filesystem quota enforcement, plugin/file manager, interactive console input, automatic node scheduling or multi-node orchestration. Docker socket access is highly privileged: use a dedicated host, restrict access and keep the node API private. Do not advertise unlimited players, unlimited storage or guaranteed 24/7 uptime; capacity is limited by the actual machine.
+This is an experimental single-node prototype, not a public multi-tenant production host. Authentication is still one shared dashboard password with in-memory sessions; there are no individual user accounts, per-user server ownership, durable sessions, billing, backup/restore, file manager, hard filesystem quota enforcement, automatic node scheduling or multi-node orchestration. Login throttling is process-local and is not a substitute for a production rate limiter. The console displays recent logs and supports one-line Java RCON commands; it is not a full interactive terminal. The disk allocation is currently a recorded request, not an enforced quota. Docker socket access is highly privileged: use a dedicated host, restrict access and keep the node API private. Do not advertise unlimited players, unlimited storage or guaranteed 24/7 uptime; capacity is limited by the actual machine.
 
 Minecraft server software and the Minecraft client protocol are not being reimplemented here. Java and Bedrock support uses compatible server distributions in isolated containers. Follow the applicable Minecraft EULA and server software terms.
