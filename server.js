@@ -28,7 +28,7 @@ if (!HOST_AGENT_URL || !HOST_AGENT_TOKEN || HOST_AGENT_TOKEN.length < 32) {
 
 app.disable("x-powered-by");
 app.use(helmet({ contentSecurityPolicy: false }));
-app.use(express.json({ limit: "20kb" }));
+app.use((req, res, next) => {\n  if (req.method === "POST" && /^\\/api\\/servers\\/[a-z0-9-]+\\/plugins$/.test(req.path)) return next();\n  express.json({ limit: "20kb" })(req, res, next);\n});
 
 function equalSecret(a, b) {
   const x = Buffer.from(String(a || ""));
@@ -132,7 +132,7 @@ app.get("/api/servers/:id/plugins", requireSession, async (req, res) => {
   try { res.json(await agent(`/v1/servers/${encodeURIComponent(req.params.id)}/plugins`)); }
   catch (e) { res.status(502).json({ error: e.message }); }
 });
-app.post("/api/servers/:id/plugins", requireSession, async (req, res) => {
+app.post("/api/servers/:id/plugins", requireSession, express.json({ limit: "13mb" }), async (req, res) => {
   if (!/^[a-z0-9][a-z0-9-]{2,23}$/.test(req.params.id)) return res.status(400).json({ error: "Invalid server ID." });
   try { res.status(201).json(await agent(`/v1/servers/${encodeURIComponent(req.params.id)}/plugins`, { method: "POST", body: JSON.stringify({ name: req.body?.name, base64: req.body?.base64 }) })); }
   catch (e) { res.status(502).json({ error: e.message }); }

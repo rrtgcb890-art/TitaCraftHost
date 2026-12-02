@@ -18,7 +18,7 @@ if (TOKEN.length < 32) {
 }
 fs.mkdirSync(DATA_DIR, { recursive: true });
 app.disable("x-powered-by");
-app.use(express.json({ limit: "16kb" }));
+app.use(express.json({ limit: "13mb" }));
 app.use((req, res, next) => {
   if (req.path === "/health") return next();
   const actual = Buffer.from(req.get("authorization") || "");
