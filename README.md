@@ -1,39 +1,30 @@
 # TitanCraftHost
 
-A GitHub-ready Minecraft hosting dashboard starter. It connects to an existing **Pterodactyl Panel** to request server provisioning. GitHub Pages alone cannot run Minecraft servers; a real always-on host/node is required.
+A private dashboard starter for provisioning Minecraft servers through an existing Pterodactyl Panel. This repository is application code, **not** free Minecraft hosting infrastructure.
 
 ## Features
-- Java and Bedrock server creation form
-- RAM, disk and player-limit fields (validated against requested upper bounds)
-- Server listing and basic power controls
-- Pterodactyl API key stays on the backend, not in browser code
-- Docker deployment
+- Java/Bedrock server creation requests through the Pterodactyl Application API
+- Server listing filtered to the configured panel user
+- Dashboard password gate and short-lived in-memory login tokens
+- Optional power controls through a Pterodactyl Client API key
+- Resource request validation (up to 70 GB RAM and 520 GB disk; actual node capacity applies)
 
-## Important limits
-- 70 GB RAM and 520 GB disk are request ceilings in the UI/API, **not free resources included with this project**. Your Pterodactyl node must physically have those resources available.
-- There is no technically unlimited player count. The panel limits a request to 1,000 here; real capacity depends on CPU, RAM, network and server software.
-- 24/7 uptime requires an always-on machine and reliable hosting plan.
-- Bedrock `1.26.66` is not hard-coded as a guaranteed supported release. Enter it only if the Bedrock egg/installer on your panel supports it.
-- The example provisioning payload must be adapted to the exact Java/Bedrock eggs and environment variables installed in your panel before production use.
-- The starter assumes a trusted, private operator. Do not expose an Application API key to users or the public internet. Add authentication, per-user ownership checks, rate limits, CSRF/origin protections, and proper client-key handling before public deployment.
+## Required infrastructure
+You must provide an always-on Linux host/VPS, Docker, Pterodactyl Panel and Wings, a configured node, compatible Java and Bedrock eggs, available allocations, and valid API keys. GitHub Pages cannot run this Node backend or Minecraft servers. No unlimited-player or 24/7 guarantee is possible without sufficient hardware and network capacity.
 
-## Run locally
-1. Install Node.js 20+ and Docker (or run Node directly).
-2. Copy `.env.example` to `.env`.
-3. Configure `PANEL_URL`, `PANEL_APPLICATION_KEY`, egg IDs, nest ID and a real free allocation from your Pterodactyl installation.
-4. Run `npm install && npm start`, then open `http://localhost:3000`.
+## Setup
+1. Copy `.env.example` to `.env` on your backend host. Never commit `.env`.
+2. Fill every Pterodactyl value with real IDs and keys from your own panel. The example values are placeholders and will not work.
+3. Set a long unique `DASHBOARD_PASSWORD`.
+4. Run `npm install`, then `npm start`; expose port 3000 behind HTTPS.
+5. Sign in using the dashboard password.
+6. Confirm the configured eggs support the exact versions you select. Bedrock versions are not guaranteed unless the egg installer supports them.
 
-Or run `docker compose up -d --build`.
+## Important security notes
+- Keep Application and Client API keys on the backend only. Never put them in browser JavaScript.
+- Use HTTPS and a firewall; do not expose the panel API key.
+- The dashboard login token is held in server memory and expires after 12 hours; restarting the backend logs everyone out.
+- Before public multi-user launch, add per-user accounts, durable session storage, rate limiting, audit logging, and ownership-aware server permissions. This starter is not a production multi-tenant hosting platform.
 
-## Pterodactyl setup needed
-Create/identify:
-- A Panel and at least one online Wings node
-- Java and Bedrock eggs with valid startup/environment settings
-- A node allocation (IP:port) available for new servers
-- A dedicated panel user for server ownership
-- Application API credentials for provisioning
-
-The sample currently uses `user: 1` and generic startup values. Change these to the intended panel user and the exact egg configuration. The power endpoint requires a separate **Client API key**; implement secure per-server authorization before enabling it for multiple users.
-
-## GitHub
-Push this folder to a new GitHub repository. Host the Node backend on an always-on server/VPS with Docker. GitHub Pages can host only static frontend files and cannot run this backend or Minecraft itself.
+## Configuration
+See `.env.example`. `PANEL_USER_ID`, nest, egg and allocation IDs must match your Pterodactyl panel. The Client API key used for power controls must have access to the servers being controlled.
