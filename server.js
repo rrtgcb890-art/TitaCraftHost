@@ -2,106 +2,124 @@ import "dotenv/config";
 import express from "express";
 import helmet from "helmet";
 import crypto from "node:crypto";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
 
 const app = express();
+const root = path.dirname(fileURLToPath(import.meta.url));
+const PORT = Number(process.env.PORT || 3000);
+const DASHBOARD_PASSWORD = process.env.DASHBOARD_PASSWORD || "";
+const HOST_AGENT_URL = (process.env.HOST_AGENT_URL || "").replace(/\/$/, "");
+const HOST_AGENT_TOKEN = process.env.HOST_AGENT_TOKEN || "";
+const PUBLIC_ADDRESS = process.env.PUBLIC_ADDRESS || "SET_HOST_PUBLIC_ADDRESS";
+const MAX_MEMORY_MB = Number(process.env.MAX_MEMORY_MB || 8192);
+const MAX_DISK_GB = Number(process.env.MAX_DISK_GB || 50);
+const sessions = new Map();
+const SESSION_MS = 12 * 60 * 60 * 1000;
+
+if (DASHBOARD_PASSWORD.length < 12) {
+  console.error("Set DASHBOARD_PASSWORD to a unique password of at least 12 characters.");
+  process.exit(1);
+}
+if (!HOST_AGENT_URL || !HOST_AGENT_TOKEN || HOST_AGENT_TOKEN.length < 32) {
+  console.error("Set HOST_AGENT_URL and a random HOST_AGENT_TOKEN (at least 32 characters).");
+  process.exit(1);
+}
+
 app.disable("x-powered-by");
-app.use(helmet({ crossOriginResourcePolicy: { policy: "cross-origin" } }));
+app.use(helmet({ contentSecurityPolicy: false }));
 app.use(express.json({ limit: "20kb" }));
 
-const required = ["PANEL_URL", "PANEL_APPLICATION_KEY", "DASHBOARD_PASSWORD", "PANEL_USER_ID", "PANEL_NEST_ID", "PANEL_EGG_JAVA_ID", "PANEL_EGG_BEDROCK_ID", "PANEL_DEFAULT_ALLOCATION_ID"];
-const configured = required.every((key) => Boolean(process.env[key]));
-const panelUrl = (process.env.PANEL_URL || "").replace(/\/$/, "");
-const safeEqual = (a, b) => {
+function equalSecret(a, b) {
   const x = Buffer.from(String(a || ""));
   const y = Buffer.from(String(b || ""));
   return x.length === y.length && crypto.timingSafeEqual(x, y);
-};
-const sessions = new Map();
-const sessionTtl = 12 * 60 * 60 * 1000;
-
-app.post("/api/login", (req, res) => {
-  if (!process.env.DASHBOARD_PASSWORD) return res.status(503).json({ error: "Dashboard password is not configured." });
-  if (!safeEqual(req.body?.password, process.env.DASHBOARD_PASSWORD)) return res.status(401).json({ error: "Incorrect dashboard password." });
-  const token = crypto.randomBytes(32).toString("hex");
-  sessions.set(token, Date.now() + sessionTtl);
-  res.json({ token, expiresIn: sessionTtl });
-});
-app.use("/api", (req, res, next) => {
-  if (req.path === "/login" || req.path === "/status") return next();
-  const token = (req.headers.authorization || "").replace(/^Bearer\s+/i, "");
+}
+function sessionFor(req) {
+  const token = String(req.get("authorization") || "").replace(/^Bearer\s+/i, "");
   const expires = sessions.get(token);
-  if (!expires || expires < Date.now()) { sessions.delete(token); return res.status(401).json({ error: "Please sign in again." }); }
+  if (!expires || expires < Date.now()) {
+    sessions.delete(token);
+    return false;
+  }
+  return true;
+}
+function requireSession(req, res, next) {
+  if (!sessionFor(req)) return res.status(401).json({ error: "Please sign in again." });
   next();
-});
-app.get("/api/status", (_req, res) => res.json({ configured, provider: "Pterodactyl", note: configured ? "Panel settings detected. Check node, eggs, allocations and credentials before creating servers." : "Add the required settings to .env before using hosting features." }));
-
-async function panelFetch(path, options = {}) {
-  const response = await fetch(`${panelUrl}/api/application${path}`, {
+}
+async function agent(pathname, options = {}) {
+  const response = await fetch(HOST_AGENT_URL + pathname, {
     ...options,
-    headers: { Authorization: `Bearer ${process.env.PANEL_APPLICATION_KEY}`, Accept: "Application/vnd.pterodactyl.v1+json", "Content-Type": "application/json", ...(options.headers || {}) }
+    signal: AbortSignal.timeout(12000),
+    headers: {
+      authorization: `Bearer ${HOST_AGENT_TOKEN}`,
+      accept: "application/json",
+      ...(options.body ? { "content-type": "application/json" } : {}),
+      ...options.headers
+    }
   });
-  const data = await response.json().catch(() => ({}));
-  if (!response.ok) throw new Error(data.errors?.[0]?.detail || `Panel returned HTTP ${response.status}`);
+  const raw = await response.text();
+  let data;
+  try { data = raw ? JSON.parse(raw) : {}; } catch { data = { error: "Host agent returned an invalid response." }; }
+  if (!response.ok) throw new Error(data.error || `Host agent HTTP ${response.status}`);
   return data;
 }
-const requireConfig = (res) => {
-  if (!configured) { res.status(503).json({ error: "Hosting is not configured. Complete the .env settings first." }); return false; }
-  return true;
-};
 
-app.get("/api/servers", async (_req, res) => {
-  if (!requireConfig(res)) return;
+app.get("/api/status", async (_req, res) => {
   try {
-    const data = await panelFetch("/servers?per_page=100");
-    res.json((data.data || []).filter(({ attributes: s }) => String(s.user) === String(process.env.PANEL_USER_ID)).map(({ attributes: s }) => ({
-      id: s.id, identifier: s.identifier, name: s.name, status: s.status, memory: s.limits?.memory, disk: s.limits?.disk, suspended: s.suspended
-    })));
+    const health = await agent("/health", { headers: { authorization: "" } });
+    res.json({ ok: true, engine: "TitanCraft Engine", node: health.service, configured: true });
+  } catch {
+    res.status(503).json({ ok: false, engine: "TitanCraft Engine", configured: true, note: "The host node is not reachable yet." });
+  }
+});
+app.post("/api/login", (req, res) => {
+  if (!equalSecret(req.body?.password, DASHBOARD_PASSWORD)) return res.status(401).json({ error: "Incorrect dashboard password." });
+  const token = crypto.randomBytes(32).toString("hex");
+  sessions.set(token, Date.now() + SESSION_MS);
+  res.json({ token, expiresIn: SESSION_MS });
+});
+app.post("/api/logout", requireSession, (req, res) => {
+  const token = String(req.get("authorization") || "").replace(/^Bearer\s+/i, "");
+  sessions.delete(token);
+  res.json({ ok: true });
+});
+app.get("/api/servers", requireSession, async (_req, res) => {
+  try { res.json({ servers: await agent("/v1/servers") }); }
+  catch (e) { res.status(502).json({ error: e.message }); }
+});
+app.post("/api/servers", requireSession, async (req, res) => {
+  const name = String(req.body?.name || "").trim();
+  const edition = req.body?.edition === "bedrock" ? "bedrock" : req.body?.edition === "java" ? "java" : "";
+  const version = String(req.body?.version || "").trim();
+  const memoryMb = Number(req.body?.memoryMb);
+  const diskGb = Number(req.body?.diskGb);
+  const maxPlayers = Number(req.body?.maxPlayers);
+  if (!/^[\p{L}\p{N} _-]{3,32}$/u.test(name)) return res.status(400).json({ error: "Server name must be 3–32 letters, numbers, spaces, _ or -." });
+  if (!edition) return res.status(400).json({ error: "Choose Java or Bedrock." });
+  if (!/^[0-9A-Za-z._+-]{1,24}$/.test(version)) return res.status(400).json({ error: "Invalid Minecraft version format." });
+  if (!Number.isInteger(memoryMb) || memoryMb < 512 || memoryMb > MAX_MEMORY_MB) return res.status(400).json({ error: `RAM must be between 512 and ${MAX_MEMORY_MB} MB.` });
+  if (!Number.isInteger(diskGb) || diskGb < 1 || diskGb > MAX_DISK_GB) return res.status(400).json({ error: `Storage request must be between 1 and ${MAX_DISK_GB} GB.` });
+  if (!Number.isInteger(maxPlayers) || maxPlayers < 1 || maxPlayers > 100) return res.status(400).json({ error: "Player limit must be between 1 and 100." });
+  const id = (name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 14) || "server") + "-" + crypto.randomBytes(3).toString("hex");
+  try {
+    const result = await agent("/v1/servers", { method: "POST", body: JSON.stringify({ id, name, edition, version, memoryMb, diskGb, maxPlayers }) });
+    res.status(201).json({ ...result, address: PUBLIC_ADDRESS });
   } catch (e) { res.status(502).json({ error: e.message }); }
 });
-app.post("/api/servers", async (req, res) => {
-  if (!requireConfig(res)) return;
-  const { name, game, version, memoryMb, diskMb, maxPlayers } = req.body || {};
-  const safeName = String(name || "").trim().slice(0, 40);
-  const memory = Number(memoryMb), disk = Number(diskMb), players = Number(maxPlayers);
-  if (!/^[\w -]{3,40}$/.test(safeName)) return res.status(400).json({ error: "Server name must be 3–40 characters." });
-  if (!["java", "bedrock"].includes(game)) return res.status(400).json({ error: "Choose Java or Bedrock." });
-  if (!/^[0-9A-Za-z._+-]{1,30}$/.test(String(version || ""))) return res.status(400).json({ error: "Invalid version format." });
-  if (!Number.isInteger(memory) || memory < 512 || memory > 71680 || !Number.isInteger(disk) || disk < 1024 || disk > 532480 || !Number.isInteger(players) || players < 1 || players > 1000) return res.status(400).json({ error: "Resource request is outside the supported limits." });
-  try {
-    const egg = Number(game === "java" ? process.env.PANEL_EGG_JAVA_ID : process.env.PANEL_EGG_BEDROCK_ID);
-    const nest = Number(process.env.PANEL_NEST_ID);
-    const allocation = Number(process.env.PANEL_DEFAULT_ALLOCATION_ID);
-    const user = Number(process.env.PANEL_USER_ID);
-    const image = game === "java" ? process.env.PANEL_DOCKER_IMAGE_JAVA : process.env.PANEL_DOCKER_IMAGE_BEDROCK;
-    if (![egg, nest, allocation, user].every(Number.isInteger) || !image) throw new Error("Set valid panel IDs and the correct Docker image for each edition in .env.");
-    const startup = game === "java" ? "java -Xms128M -Xmx{{SERVER_MEMORY}}M -jar server.jar" : "./bedrock_server";
-    const environment = game === "java"
-      ? { SERVER_JARFILE: "server.jar", MINECRAFT_VERSION: String(version), BUILD_NUMBER: "latest", EULA: "TRUE" }
-      : { SERVER_VERSION: String(version), SERVER_NAME: safeName, GAMEMODE: "survival", DIFFICULTY: "normal", CHEATS: "false" };
-    const result = await panelFetch("/servers", { method: "POST", body: JSON.stringify({
-      name: safeName, user, nest, egg, docker_image: image, startup, environment,
-      limits: { memory, swap: 0, disk, io: 500, cpu: 0 },
-      feature_limits: { databases: 1, backups: 2, allocations: 1 },
-      allocation: { default: allocation }, start_on_completion: false
-    })});
-    const s = result.attributes || {};
-    res.status(201).json({ message: "Server creation request submitted to your panel.", server: { id: s.id, identifier: s.identifier, name: s.name, status: s.status }, note: "Check the panel for installation progress and verify the egg supports the selected version." });
-  } catch (e) { res.status(502).json({ error: e.message }); }
+app.post("/api/servers/:id/:action", requireSession, async (req, res) => {
+  if (!/^[a-z0-9][a-z0-9-]{2,23}$/.test(req.params.id) || !["start", "stop", "restart"].includes(req.params.action)) return res.status(400).json({ error: "Invalid server action." });
+  try { res.json(await agent(`/v1/servers/${encodeURIComponent(req.params.id)}/${req.params.action}`, { method: "POST" })); }
+  catch (e) { res.status(502).json({ error: e.message }); }
 });
-app.post("/api/servers/:id/power", async (req, res) => {
-  if (!process.env.PANEL_CLIENT_KEY || !panelUrl) return res.status(503).json({ error: "Power controls need a Pterodactyl client API key with access to this server." });
-  const signal = req.body?.signal;
-  if (!["start", "stop", "restart", "kill"].includes(signal)) return res.status(400).json({ error: "Invalid power action." });
+app.get("/api/servers/:id/console", requireSession, async (req, res) => {
+  if (!/^[a-z0-9][a-z0-9-]{2,23}$/.test(req.params.id)) return res.status(400).json({ error: "Invalid server ID." });
   try {
-    const response = await fetch(`${panelUrl}/api/client/servers/${encodeURIComponent(req.params.id)}/power`, {
-      method: "POST", headers: { Authorization: `Bearer ${process.env.PANEL_CLIENT_KEY}`, Accept: "Application/vnd.pterodactyl.v1+json", "Content-Type": "application/json" }, body: JSON.stringify({ signal })
-    });
-    if (!response.ok) throw new Error(`Power action failed: HTTP ${response.status}`);
-    res.json({ ok: true, signal });
+    const logs = await agent(`/v1/servers/${encodeURIComponent(req.params.id)}/console?lines=100`);
+    res.json(logs);
   } catch (e) { res.status(502).json({ error: e.message }); }
 });
 
-app.use(express.static("public"));
-app.get("*", (_req, res) => res.sendFile(new URL("./public/index.html", import.meta.url).pathname));
-const port = Number(process.env.PORT || 3000);
-app.listen(port, () => console.log(`TitanCraftHost listening on port ${port}`));
+app.use(express.static(path.join(root, "public"), { index: "index.html" }));
+app.listen(PORT, "0.0.0.0", () => console.log(`TitanCraftHost control API listening on ${PORT}`));

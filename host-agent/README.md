@@ -1,42 +1,30 @@
-# TitanCraftHost Host Agent (experimental)
+# TitanCraftHost Engine Node (experimental)
 
-This is the first self-hosted node agent for running real Minecraft containers. It is separate from GitHub Pages: Pages only hosts static files; this agent must run on a Linux machine with Docker installed.
+This is our custom node-management service. It runs on a Linux machine with Docker Engine and creates isolated Java/Bedrock server containers.
 
-## Current capabilities
-- Create isolated Paper Java or Bedrock containers
-- Start, stop and restart managed servers
-- List managed servers and read recent container logs
-- Bearer-token authentication, timing-safe comparison, container labels, basic memory/CPU/process limits
-- Java uses Paper on Java 21; Bedrock uses the itzg Bedrock image
+## Setup
 
-## Requirements
-- A Linux host with Docker Engine and Docker Compose
-- Public inbound TCP 25565 for Java and UDP 19132 for Bedrock (or configured mapped ports)
-- A public IP/domain and firewall rules
-- Enough RAM, CPU and disk for the selected server allocations
+1. Install Docker Engine and Docker Compose on a dedicated Linux machine.
+2. Clone this repository.
+3. Copy `.env.host.example` to `.env.host`.
+4. Generate a unique random token locally (at least 32 characters) and set `HOST_AGENT_TOKEN`.
+5. Set `PUBLIC_ADDRESS` to the machine's public IP or domain.
+6. Run `docker compose -f docker-compose.host.yml up -d --build`.
 
-## Run
-1. On the Linux host, clone this repository.
-2. Copy `.env.host.example` to `.env.host`.
-3. Generate a long random token locally and put it in `HOST_AGENT_TOKEN`. Never commit or share it.
-4. Set `PUBLIC_ADDRESS` to the host IP/domain.
-5. Run `docker compose -f docker-compose.host.yml up -d --build`.
-6. Keep port 8787 private (the compose file binds it to localhost). Put an HTTPS reverse proxy/API gateway in front of it before connecting a public website.
+The node API is bound to localhost by Compose. Do not expose it directly to the public internet. The panel should connect over a trusted private network. Mounting the Docker socket gives the agent powerful host control; run it only on a dedicated machine.
 
 ## API
-All endpoints except `GET /health` require `Authorization: Bearer <HOST_AGENT_TOKEN>`.
 
+All endpoints except `GET /health` require a bearer token.
+
+- `GET /health`
 - `GET /v1/servers`
-- `POST /v1/servers` JSON: `{"id":"survival-01","edition":"java","memoryMb":2048,"diskGb":5,"maxPlayers":10}`
+- `POST /v1/servers` JSON: `{"id":"survival-01","name":"Survival","edition":"java","version":"1.21.4","memoryMb":2048,"diskGb":5,"maxPlayers":20}`
 - `POST /v1/servers/:id/start`
 - `POST /v1/servers/:id/stop`
 - `POST /v1/servers/:id/restart`
 - `GET /v1/servers/:id/console?lines=100`
 
-## Important limitations / security
-- Experimental single-node prototype, not a public multi-tenant production hosting service.
-- The Docker socket grants powerful control over the host. Run only on a dedicated machine, restrict network access, keep the agent private, and use a strong secret.
-- The current diskGb field is a requested allocation label, **not an enforced filesystem quota**. Configure filesystem/project quotas before offering disk allocations to users.
-- No billing, user signup, backup/restore, plugin marketplace, file manager, SFTP, automatic version matrix, node scheduler, or multi-node orchestration yet.
-- Do not advertise unlimited players, unlimited storage, or 24/7 uptime. Actual capacity is limited by the physical host.
-- The public dashboard must call a trusted backend; never put HOST_AGENT_TOKEN in browser JavaScript or GitHub Pages.
+## Current limitations
+
+Prototype only: single node, no durable tenant accounts, interactive stdin console, backups, plugin/file manager, hard disk quota enforcement or multi-node scheduler. Disk size is metadata only. Java uses a Paper container template; Bedrock uses a compatible Bedrock server container template. Verify the requested version is supported by the selected image before provisioning.

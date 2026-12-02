@@ -1,30 +1,65 @@
 # TitanCraftHost
 
-A private dashboard starter for provisioning Minecraft servers through an existing Pterodactyl Panel. This repository is application code, **not** free Minecraft hosting infrastructure.
+Our own Minecraft hosting control-plane and node-agent project. This repository contains the application code; it does not include physical compute capacity.
 
-## Features
-- Java/Bedrock server creation requests through the Pterodactyl Application API
-- Server listing filtered to the configured panel user
-- Dashboard password gate and short-lived in-memory login tokens
-- Optional power controls through a Pterodactyl Client API key
-- Resource request validation (up to 70 GB RAM and 520 GB disk; actual node capacity applies)
+## Architecture
 
-## Required infrastructure
-You must provide an always-on Linux host/VPS, Docker, Pterodactyl Panel and Wings, a configured node, compatible Java and Bedrock eggs, available allocations, and valid API keys. GitHub Pages cannot run this Node backend or Minecraft servers. No unlimited-player or 24/7 guarantee is possible without sufficient hardware and network capacity.
+- **TitanCraft Panel/API** — dashboard backend, login and server-management API (`server.js`).
+- **TitanCraft Engine Node** — our node agent that provisions and controls Minecraft containers (`host-agent/`).
+- **Node runtime** — Docker Engine on a Linux machine. Docker is a low-level container runtime, not a hosting provider or control panel.
+- **Public preview** — GitHub Pages is a static UI preview only. It cannot run Node.js or Minecraft processes.
 
-## Setup
-1. Copy `.env.example` to `.env` on your backend host. Never commit `.env`.
-2. Fill every Pterodactyl value with real IDs and keys from your own panel. The example values are placeholders and will not work.
-3. Set a long unique `DASHBOARD_PASSWORD`.
-4. Run `npm install`, then `npm start`; expose port 3000 behind HTTPS.
-5. Sign in using the dashboard password.
-6. Confirm the configured eggs support the exact versions you select. Bedrock versions are not guaranteed unless the egg installer supports them.
+## Current prototype features
 
-## Important security notes
-- Keep Application and Client API keys on the backend only. Never put them in browser JavaScript.
-- Use HTTPS and a firewall; do not expose the panel API key.
-- The dashboard login token is held in server memory and expires after 12 hours; restarting the backend logs everyone out.
-- Before public multi-user launch, add per-user accounts, durable session storage, rate limiting, audit logging, and ownership-aware server permissions. This starter is not a production multi-tenant hosting platform.
+- Custom dashboard login with in-memory 12-hour sessions.
+- Server create/list/start/stop/restart requests routed through our own node agent.
+- Java (Paper) and Bedrock container templates.
+- Node-side RAM, CPU and process limits; per-node server count and port allocation.
+- Agent bearer-token authentication; secrets stay on the backend.
 
-## Configuration
-See `.env.example`. `PANEL_USER_ID`, nest, egg and allocation IDs must match your Pterodactyl panel. The Client API key used for power controls must have access to the servers being controlled.
+## Requirements to run real servers
+
+- A dedicated Linux computer/server with Docker Engine and enough RAM, CPU and SSD capacity.
+- Public IP/domain and firewall access for the selected Java TCP or Bedrock UDP ports.
+- HTTPS reverse proxy for the dashboard, and private network access between panel and node.
+- Copy `.env.example` to `.env` for the panel and `.env.host.example` to `.env.host` for the node. Generate separate long random secrets locally. Never commit real `.env` files or paste secrets into chat.
+- Configure actual filesystem/project quotas before promising disk allocations. The prototype currently records requested disk size but does not enforce a hard disk quota.
+
+## Start the panel
+
+```sh
+npm install
+cp .env.example .env
+# Edit .env with real values
+npm start
+```
+
+## Start the node
+
+On the Linux machine that has Docker installed:
+
+```sh
+cp .env.host.example .env.host
+# Edit .env.host with a unique HOST_AGENT_TOKEN and public address
+docker compose -f docker-compose.host.yml up -d --build
+```
+
+The Compose file binds the node API to localhost. Keep it private; do not expose the Docker socket or node API directly to the internet. The panel must be able to reach the node URL over a trusted private network.
+
+## API
+
+Panel endpoints:
+- `POST /api/login` with `{"password":"..."}`
+- `GET /api/status`
+- Authenticated `GET /api/servers`
+- Authenticated `POST /api/servers` with `{"name":"Survival","edition":"java","version":"1.21.4","memoryMb":2048,"diskGb":5,"maxPlayers":20}`
+- Authenticated `POST /api/servers/:id/start|stop|restart`
+- Authenticated `GET /api/servers/:id/console`
+
+Node endpoints are internal and require `Authorization: Bearer <HOST_AGENT_TOKEN>`.
+
+## Important limitations
+
+This is an experimental single-node prototype, not a public multi-tenant production host. It does not yet provide user registration, durable sessions, rate limiting, billing, backups, filesystem quota enforcement, plugin/file manager, interactive console input, automatic node scheduling or multi-node orchestration. Docker socket access is highly privileged: use a dedicated host, restrict access and keep the node API private. Do not advertise unlimited players, unlimited storage or guaranteed 24/7 uptime; capacity is limited by the actual machine.
+
+Minecraft server software and the Minecraft client protocol are not being reimplemented here. Java and Bedrock support uses compatible server distributions in isolated containers. Follow the applicable Minecraft EULA and server software terms.
