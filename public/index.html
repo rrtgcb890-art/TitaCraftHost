@@ -4,46 +4,36 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="theme-color" content="#080d19">
-<title>TitanCraftHost — Minecraft Hosting Demo</title>
+<title>TitanCraftHost — Minecraft Hosting</title>
 <link rel="stylesheet" href="./style.css">
 </head>
 <body>
-<header><div class="brand">⚡ TITAN<span>CRAFT</span>HOST</div><span class="pill">PUBLIC DEMO</span></header>
+<header><div class="brand">⚡ TITAN<span>CRAFT</span>HOST</div><span class="pill">ENGINE PREVIEW</span></header>
 <main>
 <section class="hero">
 <p class="eyebrow">YOUR WORLD. YOUR RULES.</p>
 <h1>Build your own<br><span>Minecraft server.</span></h1>
-<p class="sub">Explore the TitanCraftHost dashboard. This public preview simulates server creation and controls in your browser.</p>
+<p class="sub">Explore TitanCraftHost, our independent Minecraft hosting control-plane project.</p>
 <div class="stats">
-<div><b>70 GB</b><small>Requested RAM target</small></div>
-<div><b>520 GB</b><small>Requested storage target</small></div>
-<div><b>24/7</b><small>Future hosting goal</small></div>
+<div><b>JAVA</b><small>Edition support</small></div>
+<div><b>BEDROCK</b><small>Edition support</small></div>
+<div><b>SELF-HOSTED</b><small>Our own engine</small></div>
 </div>
 </section>
 <section class="panel">
-<div class="section-head"><div><p class="eyebrow">QUICK DEPLOY</p><h2>Create a demo server</h2></div><span id="connection" class="status good">Demo mode active</span></div>
-<div class="notice">Demo only: servers created here are saved in this browser. They are not real Minecraft servers and cannot be joined from Minecraft yet.</div>
-<form id="create-form">
-<label>Server name<input name="name" required minlength="3" maxlength="40" placeholder="My Survival World"></label>
-<div class="two">
-<label>Edition<select name="game"><option value="java">Java Edition</option><option value="bedrock">Bedrock Edition</option></select></label>
-<label>Version<input name="version" value="1.21.11" required placeholder="e.g. 1.21.11"></label>
-</div>
-<div class="two">
-<label>RAM (MB)<input name="memoryMb" type="number" min="512" max="71680" value="2048" required></label>
-<label>Storage (MB)<input name="diskMb" type="number" min="1024" max="532480" value="10240" required></label>
-</div>
-<label>Player limit<input name="maxPlayers" type="number" min="1" max="1000" value="20" required></label>
-<button id="create-btn" type="submit">Create demo server ✦</button>
-</form>
-<div id="result" class="result" hidden></div>
+<div class="section-head"><div><p class="eyebrow">CONTROL CENTER</p><h2>Open the live panel</h2></div><span class="status good">Prototype</span></div>
+<div class="notice">The public GitHub Pages site is a static preview. The live panel works only when you run the Node.js backend and connect your own Linux machine with Docker.</div>
+<a class="button-link" href="./live.html">Open TitanCraftHost Live Panel ↗</a>
 </section>
 <section class="panel">
-<div class="section-head"><div><p class="eyebrow">CONTROL CENTER</p><h2>Your servers</h2></div><button id="refresh" class="secondary" type="button">Refresh</button></div>
-<div id="servers" class="empty">No demo servers yet. Create one above!</div>
+<div class="section-head"><div><p class="eyebrow">HOW IT WORKS</p><h2>Our own hosting stack</h2></div></div>
+<div class="stats">
+<div><b>01</b><small>TitanCraft Panel — dashboard and API</small></div>
+<div><b>02</b><small>TitanCraft Engine — node agent</small></div>
+<div><b>03</b><small>Our machine — real server capacity</small></div>
+</div>
+<p class="sub">We build the control software ourselves. Real servers still need a physical Linux machine, a network connection and enough hardware resources.</p>
 </section>
 </main>
-<footer>TitanCraftHost · Community project · Not affiliated with Mojang or Microsoft</footer>
-<script src="./app.js" defer></script>
-</body>
-</html>
+<footer>TitanCraftHost · Experimental community project · Not affiliated with Mojang or Microsoft</footer>
+</body></html>
