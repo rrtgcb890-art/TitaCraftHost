@@ -139,6 +139,12 @@ app.post("/api/servers/:id/:action", requireSession, async (req, res) => {
   try { res.json(await agent(`/v1/servers/${encodeURIComponent(req.params.id)}/${req.params.action}`, { method: "POST" })); }
   catch (e) { res.status(502).json({ error: e.message }); }
 });
+app.get("/api/servers/:id/memory", requireSession, async (req, res) => {
+  if (!/^[a-z0-9][a-z0-9-]{2,23}$/.test(req.params.id)) return res.status(400).json({ error: "Invalid server ID." });
+  try { res.json(await agent(`/v1/servers/${encodeURIComponent(req.params.id)}/memory`)); }
+  catch (e) { res.status(502).json({ error: e.message }); }
+});
+
 app.get("/api/servers/:id/console", requireSession, async (req, res) => {
   if (!/^[a-z0-9][a-z0-9-]{2,23}$/.test(req.params.id)) return res.status(400).json({ error: "Invalid server ID." });
   try {

@@ -114,6 +114,30 @@ app.post("/v1/servers/:id/:action", async (req, res) => {
     res.json({ ok: true, id, action });
   } catch (e) { res.status(404).json({ error: e.message }); }
 });
+app.get("/v1/servers/:id/memory", async (req, res) => {
+  if (!validId(req.params.id)) return res.status(400).json({ error: "Invalid server ID." });
+  try {
+    const c = await getManaged(req.params.id);
+    const info = await c.inspect();
+    const limitBytes = Number(info.HostConfig?.Memory || 0);
+    const running = Boolean(info.State?.Running);
+    let usedBytes = 0;
+    if (running) {
+      const stats = await c.stats({ stream: false });
+      usedBytes = Number(stats.memory_stats?.usage || 0);
+      const cache = Number(stats.memory_stats?.stats?.cache || stats.memory_stats?.stats?.inactive_file || 0);
+      usedBytes = Math.max(0, usedBytes - cache);
+    }
+    const memoryEnv = (info.Config?.Env || []).find(v => v.startsWith("MEMORY="));
+    res.json({
+      id: req.params.id, edition: info.Config.Labels?.[tags.edition] || "unknown", running,
+      usedMb: Math.round(usedBytes / 1048576), limitMb: Math.round(limitBytes / 1048576),
+      javaHeap: memoryEnv ? memoryEnv.slice(7) : null,
+      note: running ? "Usage is measured from Docker container memory statistics; the displayed limit is this server's configured cap." : "Start the server to see live usage. Its configured RAM allocation is still shown."
+    });
+  } catch (e) { res.status(404).json({ error: e.message || "Could not read memory statistics." }); }
+});
+
 app.get("/v1/servers/:id/console", async (req, res) => {
   if (!validId(req.params.id)) return res.status(400).json({ error: "Invalid server ID." });
   try {

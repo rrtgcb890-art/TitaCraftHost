@@ -15,7 +15,12 @@ async function refresh() {
     root.className = "";
     root.innerHTML = data.servers.map(s => `<article class="server"><div><strong>${safe(s.name || s.id)}</strong><small>${safe((s.edition || "").toUpperCase())} · ${safe(s.version || "version unknown")} · ${safe(s.state || s.status)}</small><small>Server ID: ${safe(s.id)}</small></div><div class="server-actions"><button class="secondary" data-action="start" data-id="${safe(s.id)}">Start</button><button class="secondary" data-action="restart" data-id="${safe(s.id)}">Restart</button><button class="secondary" data-action="stop" data-id="${safe(s.id)}">Stop</button></div></article>`).join("");
   }
-  $("#console-server").innerHTML = '<option value="">Choose a server</option>' + (data.servers || []).map(s => `<option value="${safe(s.id)}">${safe(s.name || s.id)}</option>`).join("");
+  const options = '<option value="">Choose a server</option>' + (data.servers || []).map(s => `<option value="${safe(s.id)}">${safe(s.name || s.id)}</option>`).join("");
+  const previousRam = $("#ram-server").value;
+  $("#console-server").innerHTML = options;
+  $("#ram-server").innerHTML = options;
+  if ((data.servers || []).some(s => s.id === previousRam)) $("#ram-server").value = previousRam;
+  if ($("#ram-server").value) loadRam().catch(showRamError);
 }
 $("#login-form").addEventListener("submit", async e => {
   e.preventDefault(); $("#login-message").textContent = "Signing in…";
@@ -44,6 +49,28 @@ $("#servers").addEventListener("click", async e => {
   finally { button.disabled = false; }
 });
 $("#refresh").addEventListener("click", () => refresh().catch(e => $("#servers").textContent = e.message));
+function showRamError(err) { $("#ram-state").textContent = "Unavailable"; $("#ram-note").textContent = err.message || "Could not load memory data."; }
+async function loadRam() {
+  const id = $("#ram-server").value;
+  if (!id) { $("#ram-state").textContent = "Waiting for server"; $("#ram-note").textContent = "Select a server to read its real memory statistics."; $("#ram-used").textContent = "— MB used"; $("#ram-limit").textContent = "— MB allocated"; $("#ram-fill").style.width = "0%"; $("#ram-percent").textContent = "No data yet"; $("#ram-allocated").textContent = "—"; $("#ram-actual").textContent = "—"; $("#ram-heap").textContent = "—"; return; }
+  $("#ram-state").textContent = "Reading…";
+  const data = await api(`/api/servers/${encodeURIComponent(id)}/memory`);
+  const used = Number(data.usedMb || 0), limit = Number(data.limitMb || 0), percent = limit > 0 ? Math.min(100, Math.round(used / limit * 100)) : 0;
+  $("#ram-state").textContent = data.running ? "Live · Running" : "Server stopped";
+  $("#ram-used").textContent = `${used.toFixed(0)} MB used`;
+  $("#ram-limit").textContent = `${limit.toFixed(0)} MB allocated`;
+  $("#ram-fill").style.width = `${percent}%`;
+  $("#ram-fill").classList.toggle("high", percent >= 85);
+  $("#ram-percent").textContent = data.running ? `${percent}% of server allocation` : "Usage unavailable while stopped";
+  $("#ram-allocated").textContent = limit ? `${(limit / 1024).toFixed(2)} GB` : "Unknown";
+  $("#ram-actual").textContent = data.running ? `${(used / 1024).toFixed(2)} GB` : "Unavailable";
+  $("#ram-heap").textContent = data.javaHeap || (data.edition === "java" ? "Not reported" : "Not applicable");
+  $("#ram-note").textContent = data.note || "Live values are read from Docker. RAM allocation is limited by the physical host node.";
+}
+$("#ram-server").addEventListener("change", () => loadRam().catch(showRamError));
+$("#ram-refresh").addEventListener("click", () => loadRam().catch(showRamError));
+setInterval(() => { if (token && $("#dashboard") && !$("#dashboard").hidden && $("#ram-server").value) loadRam().catch(showRamError); }, 10000);
+
 $("#load-console").addEventListener("click", async () => {
   const id = $("#console-server").value; if (!id) return;
   $("#console-output").textContent = "Loading…";
