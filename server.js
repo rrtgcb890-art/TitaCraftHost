@@ -38,12 +38,7 @@ app.get("/api/status", (_req, res) => res.json({ configured, provider: "Pterodac
 async function panelFetch(path, options = {}) {
   const response = await fetch(`${panelUrl}/api/application${path}`, {
     ...options,
-    headers: {
-      Authorization: `Bearer ${process.env.PANEL_APPLICATION_KEY}`,
-      Accept: "Application/vnd.pterodactyl.v1+json",
-      "Content-Type": "application/json",
-      ...(options.headers || {})
-    }
+    headers: { Authorization: `Bearer ${process.env.PANEL_APPLICATION_KEY}`, Accept: "Application/vnd.pterodactyl.v1+json", "Content-Type": "application/json", ...(options.headers || {}) }
   });
   const data = await response.json().catch(() => ({}));
   if (!response.ok) throw new Error(data.errors?.[0]?.detail || `Panel returned HTTP ${response.status}`);
@@ -57,10 +52,9 @@ const requireConfig = (res) => {
 app.get("/api/servers", async (_req, res) => {
   if (!requireConfig(res)) return;
   try {
-    const data = await panelFetch(`/servers?per_page=100`);
+    const data = await panelFetch("/servers?per_page=100");
     res.json((data.data || []).filter(({ attributes: s }) => String(s.user) === String(process.env.PANEL_USER_ID)).map(({ attributes: s }) => ({
-      id: s.id, identifier: s.identifier, name: s.name, status: s.status,
-      memory: s.limits?.memory, disk: s.limits?.disk, suspended: s.suspended
+      id: s.id, identifier: s.identifier, name: s.name, status: s.status, memory: s.limits?.memory, disk: s.limits?.disk, suspended: s.suspended
     })));
   } catch (e) { res.status(502).json({ error: e.message }); }
 });
@@ -77,15 +71,15 @@ app.post("/api/servers", async (req, res) => {
     const egg = Number(game === "java" ? process.env.PANEL_EGG_JAVA_ID : process.env.PANEL_EGG_BEDROCK_ID);
     const nest = Number(process.env.PANEL_NEST_ID);
     const allocation = Number(process.env.PANEL_DEFAULT_ALLOCATION_ID);
-    if (![egg, nest, allocation, Number(process.env.PANEL_USER_ID)].every(Number.isInteger)) throw new Error("Panel IDs must be numeric.");
+    const user = Number(process.env.PANEL_USER_ID);
+    const image = game === "java" ? process.env.PANEL_DOCKER_IMAGE_JAVA : process.env.PANEL_DOCKER_IMAGE_BEDROCK;
+    if (![egg, nest, allocation, user].every(Number.isInteger) || !image) throw new Error("Set valid panel IDs and the correct Docker image for each edition in .env.");
     const startup = game === "java" ? "java -Xms128M -Xmx{{SERVER_MEMORY}}M -jar server.jar" : "./bedrock_server";
     const environment = game === "java"
       ? { SERVER_JARFILE: "server.jar", MINECRAFT_VERSION: String(version), BUILD_NUMBER: "latest", EULA: "TRUE" }
       : { SERVER_VERSION: String(version), SERVER_NAME: safeName, GAMEMODE: "survival", DIFFICULTY: "normal", CHEATS: "false" };
     const result = await panelFetch("/servers", { method: "POST", body: JSON.stringify({
-      name: safeName, user: Number(process.env.PANEL_USER_ID), nest, egg,
-      docker_image: process.env.PANEL_DOCKER_IMAGE || "ghcr.io/pterodactyl/yolks:java_21",
-      startup, environment,
+      name: safeName, user, nest, egg, docker_image: image, startup, environment,
       limits: { memory, swap: 0, disk, io: 500, cpu: 0 },
       feature_limits: { databases: 1, backups: 2, allocations: 1 },
       allocation: { default: allocation }, start_on_completion: false
