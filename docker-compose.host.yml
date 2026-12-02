@@ -1,0 +1,14 @@
+services:
+  titancrafthost-agent:
+    build: ./host-agent
+    container_name: titancrafthost-agent
+    restart: unless-stopped
+    env_file: .env.host
+    environment:
+      DOCKER_SOCKET: /var/run/docker.sock
+      DATA_DIR: /srv/titancrafthost
+    ports:
+      - "127.0.0.1:8787:8787"
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      - ./server-data:/srv/titancrafthost
